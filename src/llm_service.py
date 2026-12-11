@@ -21,6 +21,15 @@ CURRENCY_SYMBOL = "$"  # Change this if your rate card uses another currency.
 
 MISSING_KEY_MESSAGE = "Missing OpenAI API key. Add it in the sidebar or your .env file."
 
+# Rates come from the agency rate card. The code sets them, not the model.
+RATE_CARD = {
+    "WordPress Developer": 85.0,
+    "SEO Specialist": 75.0,
+    "AI Automation Engineer": 120.0,
+    "UI/UX Designer": 90.0,
+    "Project Manager": 80.0,
+}
+
 SCOPE_SYSTEM_PROMPT = """You are a senior project scoping analyst at a digital agency.
 You turn messy client discovery notes into a structured project scope with hour estimates.
 
@@ -33,7 +42,12 @@ Rules you must follow:
    unclear hosting or DNS access, and undefined content rules.
 5. If information is missing, write a question in clarifying_questions_for_client
    instead of guessing.
-6. Return JSON only. No markdown, no commentary, no code fences.
+6. The deliverables list must never be empty. Break the work into concrete tasks
+   (for example: page design, theme build, SEO migration, chatbot build, CRM
+   integration, project management). Give each task a role and estimated hours.
+6b. assigned_role must be exactly one of these rate card roles: WordPress Developer,
+    SEO Specialist, AI Automation Engineer, UI/UX Designer, Project Manager.
+7. Return JSON only. No markdown, no commentary, no code fences.
 """
 
 PROPOSAL_SYSTEM_PROMPT = """You write polished, client-facing project proposals in Markdown.
@@ -124,7 +138,7 @@ def _call_openai(
 
 
 def _strip_code_fences(text: str) -> str:
-    """Remove a wrapping ``` fence if the model added one."""
+    """Remove a wrapping code fence if the model added one."""
     cleaned = text.strip()
     if cleaned.startswith("```"):
         lines = cleaned.splitlines()[1:]  # drop the opening fence line
@@ -132,6 +146,14 @@ def _strip_code_fences(text: str) -> str:
             lines = lines[:-1]
         cleaned = "\n".join(lines).strip()
     return cleaned
+
+
+def _apply_rate_card(scope: ProposalScope) -> ProposalScope:
+    """Set each deliverable's hourly rate from the rate card, not from the model."""
+    for item in scope.deliverables:
+        if item.assigned_role in RATE_CARD:
+            item.hourly_rate = RATE_CARD[item.assigned_role]
+    return scope
 
 
 def extract_scope(
@@ -158,7 +180,7 @@ def extract_scope(
 
     reply = _call_openai(api_key, messages, temperature=0.2, json_mode=True)
     try:
-        return ProposalScope.model_validate_json(reply)
+        return _apply_rate_card(ProposalScope.model_validate_json(reply))
     except ValidationError as first_error:
         # Send the error back once so the model can fix its answer.
         messages.append({"role": "assistant", "content": reply})
@@ -175,7 +197,7 @@ def extract_scope(
 
     retry_reply = _call_openai(api_key, messages, temperature=0.2, json_mode=True)
     try:
-        return ProposalScope.model_validate_json(retry_reply)
+        return _apply_rate_card(ProposalScope.model_validate_json(retry_reply))
     except ValidationError as exc:
         raise LLMError(
             "The AI reply did not match the expected format, even after a retry. "
