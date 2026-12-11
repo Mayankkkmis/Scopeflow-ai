@@ -1,0 +1,8 @@
+streamlit>=1.37
+openai>=1.40
+pydantic>=2.7
+chromadb>=0.5
+python-dotenv>=1.0
+pypdf>=4.2
+fpdf2>=2.7
+pandas>=2.0
